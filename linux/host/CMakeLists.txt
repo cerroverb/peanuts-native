@@ -105,8 +105,12 @@ else()
   add_custom_target(nxhost_seed COMMAND ${Python3_EXECUTABLE} ${ROOT}/dm/games/game.py seed ${GAME} ${SEED_H} BYPRODUCTS ${SEED_H} COMMENT "prewarm seed ${GAME}")
 endif()
 # PEANUTS end
+# The companion page on a leased second panel (the AYN Thor's bottom panel in Armada's Game Mode): linux/host/companion_panel.c. Wayland's client headers and
+# the drm-lease protocol are vendored in linux/third_party/wayland; libwayland-client is opened at run time
+set(LEASE_C ${CMAKE_CURRENT_SOURCE_DIR}/companion_panel.c ${CMAKE_CURRENT_SOURCE_DIR}/drmlease.c ${CMAKE_CURRENT_SOURCE_DIR}/lease_touch.c ${ROOT}/linux/third_party/wayland/drm-lease-v1-protocol.c)
+set_source_files_properties(${LEASE_C} PROPERTIES INCLUDE_DIRECTORIES "${ROOT}/linux/third_party/wayland;${ROOT}/dm/peanuts")
 # tls_slot.c first: its variable must be the first of the executable's thread-local block (linux/host/tls_slot.c)
-add_executable(nxhost ${CMAKE_CURRENT_SOURCE_DIR}/tls_slot.c ${CMAKE_CURRENT_SOURCE_DIR}/main_linux.c ${CMAKE_CURRENT_SOURCE_DIR}/front_sdl.c ${HOST_C} ${GFX_C} ${SHIM_C} ${ASM_OUT} ${GAME_H} ${SEED_H})
+add_executable(nxhost ${CMAKE_CURRENT_SOURCE_DIR}/tls_slot.c ${CMAKE_CURRENT_SOURCE_DIR}/main_linux.c ${CMAKE_CURRENT_SOURCE_DIR}/front_sdl.c ${LEASE_C} ${HOST_C} ${GFX_C} ${SHIM_C} ${ASM_OUT} ${GAME_H} ${SEED_H})
 add_dependencies(nxhost nxhost_seed)
 target_link_libraries(nxhost PRIVATE peanuts_rt)   # PEANUTS(linux): the companion runtime (C++)
 set_target_properties(nxhost PROPERTIES LINKER_LANGUAGE CXX)   # PEANUTS(linux): link with the C++ driver so libstdc++ comes in (the host is C)
