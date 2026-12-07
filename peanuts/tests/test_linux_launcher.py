@@ -55,16 +55,19 @@ class Signal:
 
 
 class QProcess:   # a stand-in: start() runs the command at once, finished is emitted when the test says so (as the event loop would, later)
-    class ProcessChannelMode: MergedChannels = 1
+    class ProcessChannelMode: SeparateChannels, MergedChannels = 0, 1
     class ExitStatus: NormalExit, CrashExit = 0, 1
     class ProcessError: FailedToStart = 0
     made = []
     def __init__(self, parent=None):
-        self.finished, self.errorOccurred, self.out = Signal(), Signal(), b''; QProcess.made.append(self)
-    def setProcessChannelMode(self, m): pass
-    def start(self, prog, args): self.out = subprocess.run([prog] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+        self.finished, self.errorOccurred, self.out, self.mode = Signal(), Signal(), b'', 0; QProcess.made.append(self)
+    def setProcessChannelMode(self, m): self.mode = m
+    def start(self, prog, args):   # (merged: stderr in the same stream, in the order written, as Qt's MergedChannels)
+        self.out = subprocess.run([prog] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT if self.mode else subprocess.DEVNULL).stdout
     def readAll(self): return self.out
+    def readAllStandardOutput(self): return self.out
     def finish(self): self.finished.emit(0, QProcess.ExitStatus.NormalExit)
+    def crash(self): self.finished.emit(11, QProcess.ExitStatus.CrashExit)
 
 
 @unittest.skipIf(os.name == 'nt', 'the stand-in importer is a shell script')
@@ -83,8 +86,9 @@ class LinuxLauncher(unittest.TestCase):
             echo x >> "{self.count}"
             shift 3
             for f in "$@"; do
-              case "$f" in *bad*) continue ;; esac
-              echo "$f  (1 title, 0.1s)"
+              case "$f" in *bad*) echo "$f: no title key" >&2; continue ;; esac
+              # *split*: the importer's stdout block flushed in the middle of this line, an error of another file on stderr between its parts
+              case "$f" in *split*) printf '%s  (1 title' "$f"; echo "other.xci: no title key" >&2; echo ", 0.1s)" ;; *) echo "$f  (1 title, 0.1s)" ;; esac
               case "$f" in
                 *base*) echo "  title {BASE}  app {BASE}  kind base  version 0  name \\"Game A\\"  publisher \\"P\\"" ;;
                 *upd*)  echo "  title {UPD}  app {BASE}  kind update  version 65536  name \\"Game A\\"  publisher \\"P\\"" ;;
@@ -98,7 +102,7 @@ class LinuxLauncher(unittest.TestCase):
         self.g = {'APPDIR': str(self.app), 'CONF': str(self.conf), 'GAMES': str(self.games), 'PE': str(self.tmp / 'share/packer'),
                   'PACKS': str(self.games / 'PeanutsNative/packs'), 'glob': Glob, 'QMessageBox': None, 'QFileDialog': None,
                   'shq': lambda s: "'" + s + "'", 'SRC': {'chain': 'c', 'commit': 'x'}, 'Window': type('Window', (Window,), {}),   # (a class of its own: install() wraps its methods)
-                  'hosts': lambda: {BASE, OTHER},
+                  'hosts': lambda: {BASE, OTHER, 'generic'},   # (the generic host's nxhost_generic is in usr/bin too)
                   'ID_RE': None, 'yes': None, 'pack_dirs': lambda: [], 'tsv': lambda p: {}, 'QProcess': None, 'STYLE': 'QWidget#root { }',
                   'games': lambda: {i: {'nup': n} for i, n in self.nups.items()}}
         self.m = load(); self.m.install(self.g)
@@ -156,6 +160,42 @@ class LinuxLauncher(unittest.TestCase):
         QProcess.made[0].finish()
         self.assertEqual(len(listed), 1); self.assertIn(BASE, listed[0]); self.assertNotIn('~reading', listed[0])
         n = self.runs(); self.g['games'](win); self.assertEqual(self.runs(), n, 'what was read in the background was read again')
+
+    def test_importer_errors_stay_out_of_its_probe_lines(self):   # stderr is unbuffered, stdout is not: merged, an error can split a probe line
+        f = self.touch('A base split.xci')
+        self.assertEqual(self.g['games']()[BASE]['pn_files'], [f])
+        (self.conf / 'probe.tsv').unlink()
+        QProcess.made.clear(); self.g['QProcess'] = QProcess
+        win = type('Win', (), {})(); listed = []
+        win.refresh = lambda: listed.append(self.g['games'](win))
+        self.g['games'](win); QProcess.made[0].finish()
+        self.assertIn(BASE, listed[0], 'the background read lost a file to an error printed inside its line')
+
+    def test_crashed_background_read_is_not_started_again(self):
+        f = self.touch('A base.xci')
+        QProcess.made.clear(); self.g['QProcess'] = QProcess
+        win = type('Win', (), {})(); listed = []
+        win.refresh = lambda: listed.append(self.g['games'](win))
+        self.g['games'](win); QProcess.made[0].crash()
+        self.assertEqual(len(QProcess.made), 1, 'the refresh after a crashed read started the importer again')
+        self.assertEqual(listed[0]['~keys']['pn_keys'], [f]); self.assertNotIn('~reading', listed[0])
+
+    def test_prepare_records_the_nup_it_made(self):   # AppRun's find_nup takes <ID>.nup first; by name it took an older version's .nup
+        nupdir = self.games / 'PeanutsNative'; nupdir.mkdir()
+        old, new = nupdir / 'Game A [0100AAAA00000000][v0].nup', nupdir / 'Game A [0100AAAA00000000][v65536].nup'
+        old.write_bytes(b'x'); new.write_bytes(b'x')
+        win = self.g['Window'].__new__(self.g['Window'])
+        win.out = str(self.tmp / 'pack'); os.makedirs(win.out); Path(win.out, 'pack.tsv').write_text('')
+        win.log = str(self.tmp / 'prepare.log'); Path(win.log).write_text(f'stage: importing\nimporting into {new}\nreusing {self.tmp}/x.png (newer than its inputs)\n')
+        win.pn_files, win.pn_record, win.busy = ['a'], str(self.conf / f'{BASE}.inputs'), BASE
+        self.g['Window'].pack_done(win, True)
+        self.assertEqual((self.conf / f'{BASE}.nup').read_text().strip(), str(new))
+        Path(win.log).write_text(f'reusing {old} (newer than its inputs; --force-nup rebuilds it)\n')
+        self.g['Window'].pack_done(win, True)
+        self.assertEqual((self.conf / f'{BASE}.nup').read_text().strip(), str(old))
+
+    def test_generic_host_is_not_a_game(self):
+        self.assertEqual(self.g['hosts'](), {BASE, OTHER})
 
     def test_tools_done_checks_the_tools(self):   # kde-inhibit exits 0 even when the download failed
         win = self.g['Window'].__new__(self.g['Window']); win.src = str(self.tmp / 'share/packer/src-x')

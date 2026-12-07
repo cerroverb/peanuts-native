@@ -21,6 +21,7 @@ import os, re, shutil, signal, subprocess
 PROBE_FILE = re.compile(r'^(?P<path>.+)  \((?P<n>\d+) titles?, [0-9.]+s\)$')   # as peanuts_build.py
 PROBE_TITLE = re.compile(r'^\s+title (?P<title>[0-9A-Fa-f]{16})\s+app (?P<app>[0-9A-Fa-f]{16})\s+kind (?P<kind>\S+)\s+version (?P<version>\d+)\s+name "(?P<name>.*)"\s+publisher ".*"\s*$')
 EXTS = ('.xci', '.nsp', '.xcz', '.nsz')   # compared lower-case
+BUILDER_NUP = re.compile(r'^(?:importing into|reusing) (.+\.nup)(?: \(newer than its inputs.*\))?$')   # peanuts_build.py's lines naming its .nup
 GAME_FILTER = ('Game files (*.xci *.nsp *.xcz *.nsz *.nup *.XCI *.NSP *.XCZ *.NSZ *.NUP);;All files (*)')
 # The base window's style sheet sets light backgrounds (the window, the cards, the help box, the buttons) and no text colour: on a dark desktop theme the
 # text took the theme's light colour. Text colours on those surfaces only (the window's own labels: `>`, so a message box, a child of the window,
@@ -42,6 +43,10 @@ def install(g):
     APPDIR, CONF, GAMES, PE, PACKS = g['APPDIR'], g['CONF'], g['GAMES'], g['PE'], g['PACKS']
     glob, QMessageBox, QFileDialog, shq, SRC = g['glob'], g['QMessageBox'], g['QFileDialog'], g['shq'], g['SRC']
     Window, hosts, ID_RE, yes = g['Window'], g['hosts'], g['ID_RE'], g['yes']
+    # the generic host (usr/bin/nxhost_generic, pn_appdir.sh) runs the titles through their own nxhost_<ID> scripts: it is not a game of its own (the
+    # window's footer counted it, "games it can run")
+    def hosts_titles(): return hosts() - {'generic'}
+    g['hosts'] = hosts_titles
     IMPORTER = os.path.join(APPDIR, 'usr/bin/nximport_cli')
     NUPDIR = os.path.join(GAMES, 'PeanutsNative')
     PROBES = os.path.join(CONF, 'probe.tsv')
@@ -92,15 +97,15 @@ def install(g):
         except OSError: pass
         return res
 
-    bg = {'proc': None, 'files': []}   # the background probe of the window's refresh (one at a time)
+    bg = {'proc': None, 'files': [], 'tried': set()}   # the background probe of the window's refresh (one at a time); tried: the files it ran on this session
     def probe_in_background(win, todo, keys, stamp):
         """the window's refresh does not wait for the importer (up to 120 s on many new files): it reads them in a QProcess and refreshes when done"""
         if bg['proc'] is not None: return
-        QP = g['QProcess']; p = QP(win); p.setProcessChannelMode(QP.ProcessChannelMode.MergedChannels)
+        QP = g['QProcess']; p = QP(win)   # (stdout only: the importer's errors go to stderr unbuffered and would land inside a probe line, see probes)
         bg['proc'], bg['files'] = p, [f for f, _ in todo]
         def done(ran):
             if bg['proc'] is not p: return
-            out = bytes(p.readAll()).decode('utf-8', 'replace') if ran else ''
+            out = bytes(p.readAllStandardOutput()).decode('utf-8', 'replace') if ran else ''
             bg['proc'], bg['files'] = None, []
             probe_read(out, todo, ran, stamp); win.refresh()
         p.finished.connect(lambda code, st: done(st == QP.ExitStatus.NormalExit))
@@ -132,9 +137,15 @@ def install(g):
             else: todo.append((f, k))
         if todo and keys and os.access(IMPORTER, os.X_OK):
             if win is not None and g.get('QProcess') is not None:
-                probe_in_background(win, todo, keys, stamp)
-                return {f: ts for f, ts in res.items() if ts}, unread, [f for f, _ in todo]
-            try: out, ran = subprocess.run([IMPORTER, '--keys', keys, 'probe'] + [f for f, _ in todo], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout, True
+                # a file the background read ran on this session and that is still not in the cache (its run crashed, or a tab in its path) is not read
+                # again until the window starts again: it counts as unread
+                running = set(bg['files']) if bg['proc'] is not None else set()
+                new = [(f, k) for f, k in todo if k not in bg['tried'] and f not in running]
+                if new and bg['proc'] is None: bg['tried'].update(k for _, k in new); probe_in_background(win, new, keys, stamp)
+                pending = running | {f for f, _ in new}
+                return ({f: ts for f, ts in res.items() if ts}, unread + [f for f, _ in todo if f not in pending],
+                        [f for f, _ in todo if f in pending])
+            try: out, ran = subprocess.run([IMPORTER, '--keys', keys, 'probe'] + [f for f, _ in todo], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=120).stdout, True
             except (OSError, subprocess.SubprocessError): out, ran = '', False   # (not remembered as unreadable: the next refresh tries again)
             res.update(probe_read(out, todo, ran, stamp))
         return {f: ts for f, ts in res.items() if ts}, unread + [f for f, _ in todo if not res.get(f)], []
@@ -389,13 +400,29 @@ def install(g):
         return bn_prepare(self, nup, *args, **kw)
     Window.prepare = prepare
 
+    def builder_nup(log):
+        """the .nup peanuts_build.py made or reused, from its log ("importing into <nup>", "reusing <nup> (newer than its inputs; ...)"): the last one named"""
+        nup = None
+        try:
+            with open(log, encoding='utf-8', errors='replace') as r:
+                for line in r:
+                    m = BUILDER_NUP.match(line.rstrip('\n'))
+                    if m: nup = m.group(1)
+        except OSError: pass
+        return nup if nup and os.path.isfile(nup) else None
+
     bn_pack_done = Window.pack_done
     def pack_done(self, ok):
-        files, rec = getattr(self, 'pn_files', None), getattr(self, 'pn_record', None)
+        files, rec, i = getattr(self, 'pn_files', None), getattr(self, 'pn_record', None), self.busy
+        nup = builder_nup(self.log) if ok and files else None
         r = bn_pack_done(self, ok)
         if ok and files and rec and os.path.isfile(os.path.join(self.out, 'pack.tsv')):
             try:
                 with open(rec, 'w', encoding='utf-8') as w: w.write('\n'.join(files) + '\n')
+                # the .nup the pack was made from, for Play and Steam (AppRun's find_nup reads <ID>.nup first): its search by name takes the first in
+                # alphabetical order, which is an older version's .nup ("[v0]") once an update was added ("[v65536]") and Prepare ran again
+                if nup and i:
+                    with open(os.path.join(CONF, i + '.nup'), 'w', encoding='utf-8') as w: w.write(nup + '\n')
             except OSError: pass
         return r
     Window.pack_done = pack_done
@@ -415,7 +442,7 @@ def install(g):
         shutil.rmtree(self.out + '.new', ignore_errors=True); self.bar.setRange(0, 0); self.step.setText('Reading the game files (your keys)…')
         os.makedirs(NUPDIR, exist_ok=True)
         script = (f'"{self.src}/linux/tools/linux-pack.sh" setup >/dev/null 2>&1 || true; echo "stage: importing the game into a .nup (several minutes)"; '
-                  f'DM_SPLIT_DIRECT=1 DMSH_VK_ZSTD_LEVEL=6 DOTNET_ROOT="{PE}/dotnet" '
+                  f'DM_SPLIT_DIRECT=1 DOTNET_ROOT="{PE}/dotnet" '
                   f'"{PE}/venv/bin/python" "{self.src}/peanuts/scripts/peanuts_build.py" ' + ' '.join(shq(f) for f in self.pn_files) +
                   f' --keys {shq(keys_file())} --importer {shq(IMPORTER)} --nup {shq(NUPDIR)}' + (' --force-nup' if getattr(self, 'pn_force', False) else '') +
                   f' -- -j 4 -J 6 --made-by "AppImage {SRC["commit"]}" --out "{self.out}.new"'

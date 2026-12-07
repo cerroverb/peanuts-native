@@ -7,7 +7,8 @@
 # sits beside the Banana Native AppImage without sharing packs: Peanuts' shader chain is its own (PEANUTS.md). Then the staged build-appimage.sh runs over this tree.
 # What else differs from Banana Native's:
 #   - Prepare downloads its tree from NX_SOURCE_URL (default: the Peanuts repository on GitHub, <url>/archive/<commit>.tar.gz) and packs with that tree's
-#     linux/tools/linux-pack.sh and the Peanuts packer settings PackService sets on the phone (DM_SPLIT_DIRECT=1, DMSH_VK_ZSTD_LEVEL=6)
+#     linux/tools/linux-pack.sh and the Peanuts packer settings PackService sets on the phone (DM_SPLIT_DIRECT=1; the shader library's zstd level 3
+#     is pack_android.py's own default, as the phone's)
 #   - .nsp / .xci games with the player's own prod.keys, Switch 1 titles and Peanuts packs only (peanuts/linux/pn_launcher.py)
 #   - the generic host: every Switch 1 profile through one host (peanuts/linux/pn_appdir.sh)
 #   - the profile's FPSLocker rows go to the host when a game starts, as on Android (peanuts/linux/pn_fpslocker.sh)
@@ -53,10 +54,13 @@ grep -q "ROOT=\"$ROOT\"; HERE=\"$ST/appimage\"" "$B" && grep -q "^VER='" "$B" &&
 
 # AppRun and launcher.py: Prepare with the Peanuts packer settings
 A="$ST/appimage/AppRun"; L="$ST/appimage/launcher.py"
-sed -i -e "s|setsid sh -c \"NX_PACK_ENV=|setsid sh -c \"DM_SPLIT_DIRECT=1 DMSH_VK_ZSTD_LEVEL=6 NX_PACK_ENV=|" "$A"
-sed -i -e "s|script = (f'NX_PACK_ENV=\"{PE}\" exec \"{self.src}/linux/tools/linux-pack.sh\" \"\$0\"|script = (f'DM_SPLIT_DIRECT=1 DMSH_VK_ZSTD_LEVEL=6 NX_PACK_ENV=\"{PE}\" exec \"{self.src}/linux/tools/linux-pack.sh\" \"\$0\"|" "$L"
-grep -q 'DM_SPLIT_DIRECT=1 DMSH_VK_ZSTD_LEVEL=6 NX_PACK_ENV=' "$A" || red AppRun
-grep -q "DM_SPLIT_DIRECT=1 DMSH_VK_ZSTD_LEVEL=6 NX_PACK_ENV" "$L" || red launcher.py
+sed -i -e "s|setsid sh -c \"NX_PACK_ENV=|setsid sh -c \"DM_SPLIT_DIRECT=1 NX_PACK_ENV=|" "$A"
+sed -i -e "s|script = (f'NX_PACK_ENV=\"{PE}\" exec \"{self.src}/linux/tools/linux-pack.sh\" \"\$0\"|script = (f'DM_SPLIT_DIRECT=1 NX_PACK_ENV=\"{PE}\" exec \"{self.src}/linux/tools/linux-pack.sh\" \"\$0\"|" "$L"
+grep -q 'DM_SPLIT_DIRECT=1 NX_PACK_ENV=' "$A" || red AppRun
+grep -q "DM_SPLIT_DIRECT=1 NX_PACK_ENV" "$L" || red launcher.py
+# AppRun: the generic host (pn_appdir.sh) is not a game: --list, the picker and "It has:" leave it out
+sed -i 's|^ids() { for f in "$BIN"/nxhost_\*; do \[ -x "$f" \] \&\& echo "${f##\*/nxhost_}"; done; }$|ids() { for f in "$BIN"/nxhost_*; do [ -x "$f" ] \&\& [ "${f##*/nxhost_}" != generic ] \&\& echo "${f##*/nxhost_}"; done; }   # Peanuts: not the generic host|' "$A"
+grep -q '!= generic ] && echo' "$A" || red AppRun
 # AppRun: the shared fonts of the player's own firmware, when the window read them (Firmware…, pn_launcher.py), before the stand-ins; a DM_FONT_DIR line
 # in settings.env or <title ID>.env still wins (setdef). Also for games started from Steam, which run AppRun without the window
 sed -i 's|^\[ -d "$APPDIR/usr/share/peanutsnative/fonts" \] \&\& setdef DM_FONT_DIR|FW="${XDG_DATA_HOME:-$HOME/.local/share}/peanutsnative/fonts"; [ -f "$FW/standard.ttf" ] \&\& setdef DM_FONT_DIR "$FW"   # Peanuts: the fonts of your own firmware (the window'"'"'s Firmware…)\n&|' "$A"
