@@ -3,8 +3,8 @@
 // this thread waits until the game's companion package is loaded, leases that panel (drmlease.c), puts the page on it fitted and centred as the
 // Android page's FIT_CENTER does, and sends the panel's touches back in its pixels (lease_touch.c). A title without a companion, or a system that
 // leases nothing, leaves everything as it was: one window.
-//   PEANUTS_DRM_LEASE        the connector to ask for (DSI-1), "auto" (the default: the first internal panel offered) or 0 (off)
-//   PEANUTS_DRM_LEASE_TOUCH  the touchscreen: an evdev node, an evdev device name, or "auto" (the default)
+//   PEANUTS_DRM_LEASE        the connector to ask for (DSI-1), "auto" (the default: the first one offered) or 0 (off)
+//   PEANUTS_DRM_LEASE_TOUCH  the touchscreen: an evdev device name, or "auto" (the default: bottom_touchscreen)
 //   PEANUTS_DRM_LEASE_TEST   WxH,ROTATION[,PNG]: a panel in memory, no compositor (drmlease.h), and no touchscreen
 #include "companion_panel.h"
 #include "drmlease.h"

@@ -1,14 +1,13 @@
 /* A panel leased from the compositor (DRM lease), for systems whose compositor drives only one of the two panels: Armada's Game Mode on the AYN Thor,
  * where gamescope shows the top panel and leases the bottom one (DSI-1) to a program that asks. The companion page (companion_panel.c) goes on it as a
- * CPU picture. From GBA DS (cerroverb/gba-ds, src/drmlease.h, commit 9d872195a5, GPLv3), with the picture passed as pixels in place of an SDL surface
- * and PEANUTS_ names. */
+ * CPU picture. drmlease.c does it with dslease (linux/third_party/dslease, MIT). */
 #ifndef PN_DRMLEASE_H
 #define PN_DRMLEASE_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Leases the panel named want (a connector such as DSI-1, or "auto": the first internal panel offered) from the compositor at
+/* Leases the panel named want (a connector such as DSI-1, or "auto": the first one offered) from the compositor at
  * GAMESCOPE_WAYLAND_DISPLAY (else WAYLAND_DISPLAY) and lights it, black. False (logged) when no lease is granted. *w, *h: the picture's size,
  * upright (the panel's mode, turned by its orientation). PEANUTS_DRM_LEASE_TEST=WxH,ROTATION[,PNG] (tests): no compositor and no panel, a WxH
  * panel in memory instead, written to PNG at drmlease_close. */
