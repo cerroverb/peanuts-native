@@ -228,9 +228,16 @@ static int add_modeset(int fd, drmModeAtomicReq *req, const struct dsl_kms_targe
 
 /* The modeset of Mesa's drm_atomic_commit with ACTIVE 0 and no plane, committed alone. Linking the connector with
  * the CRTC left inactive is from cerroverb's commit 71a132b3b on github.com/cerroverb/azahar (branch
- * drm-leasing-link-crtc, LinkConnectorToLeasedCrtc), relicensed here under MIT by its author. */
+ * drm-leasing-link-crtc, LinkConnectorToLeasedCrtc), relicensed here under MIT by its author, as is its check that leaves a
+ * connector alone when it already has an encoder (and so a CRTC). */
 int dsl_kms_link_connector(int fd, const struct dsl_kms_target *target)
 {
+	drmModeConnector *conn = drmModeGetConnectorCurrent(fd, target->connector_id);
+	bool linked = conn && conn->encoder_id != 0;
+	if (conn)
+		drmModeFreeConnector(conn);
+	if (linked)
+		return 0;
 	drmModeAtomicReq *req = drmModeAtomicAlloc();
 	if (!req)
 		return -ENOMEM;

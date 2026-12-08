@@ -40,7 +40,7 @@ struct dsl_kms_target {
 
 /* Picks the connector's mode, the CRTC and plane, and reads the panel orientation. */
 int dsl_kms_find_target(int fd, uint32_t connector_id, struct dsl_kms_target *target);
-/* Links the connector to the CRTC with the mode, the CRTC left inactive, so a Vulkan VK_KHR_display swapchain on
+/* Links the connector to the CRTC with the mode, the CRTC left inactive (nothing done when it is linked already), so a Vulkan VK_KHR_display swapchain on
  * the lease finds a CRTC for the connector. Not needed before dsl_panel_open, whose first commit does it. */
 int dsl_kms_link_connector(int fd, const struct dsl_kms_target *target);
 
@@ -80,6 +80,13 @@ int dsl_touch_fd(const struct dsl_touch *touch);
 /* Reads all pending events without blocking. True when the first finger's state changed since the last call. */
 bool dsl_touch_read(struct dsl_touch *touch, struct dsl_touch_point *point);
 void dsl_touch_close(struct dsl_touch *touch);
+/* A thread that reads the touchscreen and calls fn with each change of the first finger (and a lifted finger when the
+ * device goes away); it opens the device again every 2 s while it is missing: dsl_touch_thread.c */
+struct dsl_touch_thread;
+typedef void (*dsl_touch_fn)(const struct dsl_touch_point *point, void *data);
+struct dsl_touch_thread *dsl_touch_thread_start(const char *device_name, dsl_touch_fn fn, void *data);
+void dsl_touch_thread_stop(struct dsl_touch_thread *thread);
+
 /* Turns a point in the device's axes into the upright picture's 0..1 axes, for a panel mounted at rotation. */
 void dsl_touch_to_upright(const struct dsl_touch_point *point, int rotation, float *x, float *y);
 
