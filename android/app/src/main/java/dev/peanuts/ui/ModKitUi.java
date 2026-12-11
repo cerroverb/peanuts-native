@@ -20,7 +20,7 @@ import dev.peanuts.mods.ModStore;
 import dev.peanuts.mods.PortInstall;
 
 /**
- * A converted mod's mod kit on Mods &amp; Cheats (peanuts/docs/BUILD-KITS.md, "Mod kits"): the row under the mod (dev.peanuts.settings.ModsSection) with the version
+ * A converted mod's mod kit on Mods &amp; Cheats (peanuts-docs/development/BUILD-KITS.md, "Mod kits"): the row under the mod (dev.peanuts.settings.ModsSection) with the version
  * it has and whether a newer one is ready, and What's new behind it with Update and Go back. Nothing changes without one of the two.
  */
 public final class ModKitUi {
@@ -55,7 +55,7 @@ public final class ModKitUi {
         } else if (r == null) {
             for (ModKits.Mod k : ModKits.mods(c, id)) {
                 boolean raw = k.is(m.dir);
-                if (!raw && (m.hasCode() || !k.name.equals(m.name))) continue;
+                if (!raw && (m.hasCode() || !PortInstall.named(m.name, k.name))) continue;
                 s.port = k.port;
                 if (raw) s.raw = k; else s.old = k;
                 s.update = ModKits.newest(c, id, k.port, false);
@@ -83,7 +83,7 @@ public final class ModKitUi {
         if (s.raw != null || s.old != null) {
             if (s.update == null) return row.make("Its mod kit needs a newer Peanuts Native.", null);
             return shut(chip(a, row.make(s.raw != null ? "Made for another version of the game. Version " + s.update.version + " converts it, without adding it again."
-                    : "Added before mod kits. Add its download once more to get version " + s.update.version + " and its updates.",
+                    : "Converted without its mod kit's record. Add the mod's own download once more to get version " + s.update.version + " and its updates.",
                     Haptics.on(Haptics.Word.TICK, v -> { if (s.raw != null) act.convert(s.raw); else act.again(s.old); })), s.raw != null ? "Convert" : "Add again"), enabled);
         }
         View.OnClickListener tap = Haptics.on(Haptics.Word.TICK, v -> whatsNew(a, id, m.name, s, act::change));
@@ -117,17 +117,16 @@ public final class ModKitUi {
 
     /** What's new: every version's notes, newest first, the one in use marked, and the way to another version */
     private static void whatsNew(Activity a, String titleId, String name, State s, Consumer<ModKits.Kit> change) {
-        LinearLayout wrap = new LinearLayout(a);
-        wrap.setOrientation(LinearLayout.VERTICAL);
+        Sheet.Body wrap = new Sheet.Body(a);
         List<KitNotes.Note> notes = ModKits.notes(a, titleId, s.port);
         for (int from = 0, to; from < notes.size(); from = to) {
             String v = notes.get(from).version;
             for (to = from; to < notes.size() && notes.get(to).version.equals(v); ) to++;
             ModKits.Kit k = ModKits.find(a, titleId, s.port, v);
-            PUi.add(wrap, KitsUi.version(a, v + (v.equals(s.version) ? ", in use" : k != null && !k.runs() ? ", needs a newer Peanuts Native" : ""), k == null ? null : KitsUi.day(k.date),
-                    notes.subList(from, to), true), 10);
+            wrap.group(KitsUi.version(a, v + (v.equals(s.version) ? ", in use" : k != null && !k.runs() ? ", needs a newer Peanuts Native" : ""), k == null ? null : KitsUi.day(k.date),
+                    notes.subList(from, to), true));
         }
-        if (notes.isEmpty()) PUi.add(wrap, PUi.body(a, "No notes for this mod kit yet."), 10);
+        if (notes.isEmpty()) wrap.text("No notes for this mod kit yet.");
         android.app.AlertDialog.Builder d = PUi.sheet(a, "What's new in " + name, wrap).setNegativeButton(s.update != null ? "Later" : "Close", null);
         if (s.update != null) d.setPositiveButton("Update to " + s.update.version, Feel.confirm((x, w) -> change.accept(s.update)));
         if (s.back != null) d.setNeutralButton("Go back to " + s.back.version, Feel.confirm((x, w) -> change.accept(s.back)));

@@ -29,7 +29,7 @@
 #include <string.h>
 #include <time.h>
 
-__attribute__((weak)) void dm_guest_frame_tick(void) {}
+__attribute__((weak)) void dm_guest_frame_tick(void) {}   // hle_nvn.c's present calls it; the host's is in hle_os.c
 __attribute__((weak)) void peanuts_tick(void);   // PEANUTS: absent in a build without dm/peanuts
 __attribute__((weak)) int peanuts_ovl_corner(int slot, int dflt);   // PEANUTS: the stats block's corner chosen in the launcher (dm/peanuts/peanuts_graph.c); absent in a build without dm/peanuts
 
@@ -204,7 +204,7 @@ static VkFormat raw_unorm_twin(VkFormat f) {
 // The window texture's own format, for the views the present samples it through (rot_copy, fsr_copy) and the screenshot. Textures of one memory and shape share one image
 // (vka_tex.c same_shape): Fire Emblem Fortune's Weave's 3840x2160 RGBA8 sRGB window textures lie over its A2B10G10R10 target and share that image, made in VkFormat 64 with RGBA8 in its format list.
 // The game draws its frame through an RGBA8 view, so the image's own format reads RGBA8 bits as 10:10:10:2 (black as blue, the rest posterised). The present takes the
-// window texture's format when the image's list has it; DM_VK_PRESENT_OWNFMT=0 (live) keeps the image's format (A/B). Present thread only
+// window texture's format when the image's list has it; Present thread only
 static VkFormat g_pfmt;
 int vka_swap_rb(void) {
     const char *e = getenv("DM_VK_SWAP_RB");
@@ -467,11 +467,12 @@ static void onepass_draw(VkCommandBuffer cb, uint32_t idx, VkPipeline pipe, VkPi
 }
 
 // ---------- The CRT look: the picture drawn into the letterbox as a CRT shows it (vka_present_crt.h, crt/crt.frag) ---------- PEANUTS
-// DM_VK_CRT (live; the launcher's Display › CRT filter): 0 off, 1 scanlines, 2 a flat CRT (scanlines, an aperture-grille mask, a light vignette), 3 a curved CRT.
+// DM_VK_CRT (live; the launcher's Display › CRT filter): 0 off, 1 scanlines, 2 a flat CRT (scanlines, an aperture-grille mask, a light vignette), 3 a curved CRT,
+// 4 a handheld LCD's dot matrix, 5 an LCD's subpixel columns (LCD3x) (DM_VK_CRT_LINES is then their rows of cells).
 // It replaces the present's scaling step (the blit, the rotated copy or FSR), so it costs one full-screen pass with one bilinear sample per pixel. DM_VK_CRT_LINES (live,
 // 0 = the look's own) sets the number of scanlines over the picture's height; each look keeps its lines at least 3 screen pixels apart, so that they do not alias
 static struct { int state; VkFormat fmt; VkPipeline pipe; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME]; VkSampler samp; } g_crt;
-static int crt_mode(void) { int m = VKA_ENV("DM_VK_CRT", 0); return m >= 1 && m <= 3 ? m : 0; }
+static int crt_mode(void) { int m = VKA_ENV("DM_VK_CRT", 0); return m >= 1 && m <= 5 ? m : 0; }
 // The layout, sets and sampler once, the pipeline per swapchain format: 1 = ready. A failure is logged once and leaves the present's own scaling
 static int crt_ready(VkFormat fmt) {
     if (g_crt.state > 0 && g_crt.fmt == fmt) return 1;
@@ -512,8 +513,9 @@ static int crt_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, i
     VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_crt.set[k], .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
     vk.vkUpdateDescriptorSets(V.dev, 1, &w, 0, NULL);
     int m[6]; VkViewport v; letterbox_turn(dx, dy, dw, dh, &v, m);   // the swapchain pixel q to the letterbox's: as fsr_copy's RCAS pass
-    // The looks: scanlines over the height, scanline strength, mask strength, curvature; vignette, brightness (to make up for the dark between the lines and stripes)
-    static const float looks[4][6] = {{0}, {360, 0.55f, 0, 0, 0, 1.20f}, {270, 0.70f, 0.30f, 0, 0.20f, 1.40f}, {270, 0.70f, 0.30f, 0.035f, 0.40f, 1.45f}};
+    // The looks: scanlines over the height, scanline strength, mask strength, curvature; vignette, brightness (to make up for the dark between the lines and stripes);
+    // dot matrix and LCD3x (crt.frag's own looks: only the rows and curvature count; LCD3x's cells are 6 screen pixels on a 1080-line picture, 2 per subpixel column)
+    static const float looks[6][7] = {{0}, {360, 0.55f, 0, 0, 0, 1.20f}, {270, 0.70f, 0.30f, 0, 0.20f, 1.40f}, {270, 0.70f, 0.30f, 0.035f, 0.40f, 1.45f}, {270, 0, 0, 0, 0, 1, 1}, {180, 0, 0, 0, 0, 1, 2}};
     const float *L = looks[crt_mode()];
     float lines = (float)VKA_ENVF("DM_VK_CRT_LINES", 0); if (lines <= 0) lines = L[0];
     if (lines > dh / 3.0f) lines = dh / 3.0f;
@@ -523,7 +525,7 @@ static int crt_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, i
     if (vka_present_origin_ll()) { uv[1] = (cy + ch) / th; uv[3] = -uv[3]; }   // lower-left origin: the window texture is stored bottom-up (PEANUTS: the window's origin, vka_present_origin_ll)
     uint32_t pc[20];
     memcpy(&pc[0], m, sizeof m);
-    float f[14] = {(float)dw, (float)dh, uv[0], uv[1], uv[2], uv[3], lines, L[1], L[2], L[3], L[4], L[5], mask_pitch, 0};
+    float f[14] = {(float)dw, (float)dh, uv[0], uv[1], uv[2], uv[3], lines, L[1], L[2], L[3], L[4], L[5], mask_pitch, L[6]};
     memcpy(&pc[6], f, sizeof f);
     onepass_draw(cb, idx, g_crt.pipe, g_crt.lay, g_crt.set[k], pc, sizeof pc, &v);
     return 1;
@@ -842,7 +844,7 @@ static void window_take(void) {   // g_pmu held
 }
 
 // ---------- The present queue ----------
-typedef struct { tex_t t; double period; int crop[4], has_crop; uint64_t ticket, fence; vka_img *src; double hold; } pq_item;   // src, hold: a generated frame (vka_framegen.c)
+typedef struct { tex_t t; double period; int crop[4], has_crop; uint64_t ticket, fence; vka_img *src; double hold; vka_img *pin; } pq_item;   // pin: PEANUTS(upstream-candidate), vka_present_fill;   // src, hold: a generated frame (vka_framegen.c)
 static pq_item g_pq[PQ];
 static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved, taken by the present thread, shown; filled (a ticket is reserved by the game's present, filled when the replay reaches it: vka_worker.c)
 
@@ -913,11 +915,12 @@ static void refresh_poll(void) {
     static unsigned slow;
     if (g_refresh_n ? ++g_refresh_n % 30 : !g_fg_on || ++slow % 240) return;
     VkRefreshCycleDurationGOOGLE rc;
-    // A reading within 1 % of the last is the same refresh (the driver's estimate drifts by 0.01-0.02 Hz: 60.22 / 60.23 / 60.24 Hz): taken without a line, and the chain of
-    // desired present times goes on; before 2026-11-03 each drift logged a line and restarted the chain (one frame paced from "now" instead of its slot)
+    // A reading of the same panel mode as the last is the same refresh (the driver's estimate drifts by 0.01-0.02 Hz: 60.22 / 60.23 / 60.24 Hz): taken without a line, and the
+    // chain of desired present times goes on; before 2026-11-03 each drift logged a line and restarted the chain (one frame paced from "now" instead of its slot).
+    // PEANUTS: the same mode is within 3 % (vka_panel.h vkpanel_same_mode), not 1 %: an AYN Thor's driver alternates between 120.00 Hz and its panel's 117.9-118.4 Hz
     if (!vk.vkGetRefreshCycleDurationGOOGLE(V.dev, g_swap, &rc) && rc.refreshDuration && rc.refreshDuration != g_refresh_ns) {
-        uint64_t a = rc.refreshDuration, b = g_refresh_ns, d = a > b ? a - b : b - a;
-        if (b && d * 100 < b) g_refresh_ns = a;
+        uint64_t a = rc.refreshDuration, b = g_refresh_ns;
+        if (vkpanel_same_mode(b, a)) g_refresh_ns = a;   // PEANUTS: vkpanel_same_mode (was d * 100 < b)
         else { VLOG("display refresh %.2f Hz", 1e9 / rc.refreshDuration); g_refresh_ns = rc.refreshDuration; g_last_desired = 0; }
     }
     if (g_refresh_n > 300) g_refresh_n = 0;   // settled
@@ -925,7 +928,7 @@ static void refresh_poll(void) {
 static VkFormat present_fmt(const pq_item *it, const vka_img *im) {
     if (!im) return VK_FORMAT_UNDEFINED;
     VkFormat own = raw_unorm_twin(im->f.vk); vka_fmt wf;
-    if (it->src || !VKA_ENV("DM_VK_PRESENT_OWNFMT", 1) || !vka_fmt_of(it->t.d.format, &wf)) return own;
+    if (it->src || !vka_fmt_of(it->t.d.format, &wf)) return own;
     VkFormat w = raw_unorm_twin(wf.vk);
     if (w == own || !(vkfl_has(&im->fl, im->f.vk, w) || vkfl_has(&im->fl, im->f.vk, wf.vk))) return own;
     static int told; if (!told++) VLOG("present: window texture serial %llu (NVN format %#x, VkFormat %d) shares an image of VkFormat %d: presented through a view in its own format",
@@ -937,6 +940,7 @@ static int present_one(const pq_item *it) {
     { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_recreate = 1; } rw = w; }
     if (!g_swap || g_recreate) { if (g_swap) { swap_destroy(0); } if (!swap_create()) return 0; }
     vka_img *im = it->src ? vka_tex_ref(it->src) : vka_tex_acquire(it->t.serial);
+    if (!im && !it->src && it->pin) im = vka_tex_ref(it->pin);   // PEANUTS(upstream-candidate): it->pin (DM_VK_PRESENT_BY_STORAGE) only when the serial has no image here either
     g_pfmt = present_fmt(it, im); int ownfmt = im && g_pfmt != raw_unorm_twin(im->f.vk);   // a view in the window texture's format: sampled, never blitted (a blit reads the image's format)
     unsigned k = g_fi++ % NFRAME;
     if (!g_fr[k].cb) {
@@ -1058,17 +1062,11 @@ static int present_one(const pq_item *it) {
     // The frame done on the GPU before the queue lock is taken: a submission that waits for a timeline value still pending can block inside vkQueueSubmit until it is
     // signalled (Turnip on KGSL emulates timeline semaphores: 25-35 ms a frame with the lock held, so every replay submission behind it waited; Ocarina of Time's note).
     // The copy cannot start before the frame ends anyway; only a value already handed to the queue is waited for here (a later one is handled under the lock below)
-    // PEANUTS (PR #164): Trails on the tested Turnip T30 build is faster without the CPU wait when the host signals the timeline:
-    // Android otherwise stalls in queueBuffer under the queue lock. The submit below still waits for it->fence.
+    // PEANUTS (PR #164): with host-signalled timelines a game may be faster without the CPU wait: Android otherwise stalls in queueBuffer under the queue
+    // lock. The submit below still waits for it->fence. DM_VK_PRESENT_TL_NO_PREWAIT=1 (a profile option, recommended for a measured driver: the game's game.tsv)
+    // makes that the default; frame generation and an explicit DM_VK_PRESENT_PREWAIT still decide over it
     static int prewait = -1;
-    if (prewait < 0) {
-        prewait = 1;
-#ifdef DM_GAME_ID
-        if (V.tl_host && V.driver_id == VK_DRIVER_ID_MESA_TURNIP && V.props.driverVersion == 0x06802063 &&
-            strstr(V.props.deviceName, "Adreno (TM) 650") && !strcmp(DM_GAME_ID, "01007A2027548000"))
-            prewait = 0;
-#endif
-    }
+    if (prewait < 0) prewait = !(V.tl_host && VKA_ENV("DM_VK_PRESENT_TL_NO_PREWAIT", 0));
     int pw_env = VKA_ENV("DM_VK_PRESENT_PREWAIT", -1), pw = pw_env >= 0 ? pw_env : (prewait || g_fg_on);   // PEANUTS: the default is read live (frame generation can start after the first present); an explicit 0 / 1 wins
     if (it->fence && !vka_hung() && pw && it->fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)) {
         uint64_t gt0 = now_ns();
@@ -1187,8 +1185,11 @@ static void *present_main(void *arg) {
         for (int g = 0; g < ng; g++) { pq_item gi = it; gi.src = gen[g]; gi.has_crop = 0; gi.ticket = 0; gi.fence = gen_pw ? it.fence : 0; gi.hold = hold; vka_fps_note(present_one(&gi), 1); }   // PEANUTS: gi.fence (DM_LSFG_GEN_PREWAIT)
         it.hold = ng ? hold : game_period;
         int shown = present_one(&it);
+        vka_tex_drop(it.pin);   // PEANUTS(upstream-candidate): the game's present's hold (vka_present_fill)
         prev_acq_ns = g_fg_acq_ns; prev_gpu_ns = g_fg_gpu_ns;   // PEANUTS(upstream-candidate)
-        if (shown) { dm_guest_frame_tick(); if (peanuts_tick) peanuts_tick(); }   // PEANUTS: the companion's per-frame tick (dm/peanuts)
+        // The game's present already counted this frame (hle_nvn.c dump_frame calls dm_guest_frame_tick, the `[nvn] frame` count): a second tick here ran the
+        // DM_KEYS / DM_REC frame count and the DM_DETCLOCK clock at twice that count on Android (GitHub issue #2462)
+        if (shown && peanuts_tick) peanuts_tick();   // PEANUTS: the companion's per-frame tick (dm/peanuts)
         if (!shown || !V.display_timing) pres_note(it.ticket, shown ? now_ns() / 1e9 : -1);
         vka_fps_note(shown, 0);
         pthread_mutex_lock(&g_pmu);
@@ -1214,16 +1215,16 @@ uint64_t vka_present_reserve(void) {
     pthread_mutex_unlock(&g_pmu);
     return tk;
 }
-void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int crop[4]) {
+void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int crop[4], vka_img *pin) {   // PEANUTS(upstream-candidate): pin, taken on the game's thread before it can finalize the texture
     vka_perf_frame(period_s);
     pthread_mutex_lock(&g_pmu);
-    if (!g_thread_up || tk <= g_pq_fill) { pthread_mutex_unlock(&g_pmu); return; }
+    if (!g_thread_up || tk <= g_pq_fill) { pthread_mutex_unlock(&g_pmu); vka_tex_drop(pin); return; }   // PEANUTS(upstream-candidate): vka_tex_drop(pin)
     pq_item *it = &g_pq[(tk - 1) % PQ];
     it->t = *t; it->period = period_s; it->has_crop = crop != NULL; if (crop) memcpy(it->crop, crop, sizeof it->crop);
     // The last submission handed to the queue, not the last fence reserved: a submission another thread is still recording (its fence taken at the top of mtl_sub_commit) would
     // be queued after this copy, which then waits for it forever (a wait-before-signal on one queue). On the Adreno 840 phone that froze the queue while the first level loaded
     // (fence N+2 never reached at N, android-perf c1ff15fa, three runs), and the compositor waiting on the frame restarted the system server
-    it->ticket = tk; it->fence = vka_fence_queued(); it->src = NULL; it->hold = 0;
+    it->ticket = tk; it->fence = vka_fence_queued(); it->src = NULL; it->hold = 0; it->pin = pin;   // PEANUTS(upstream-candidate): it->pin
     uint64_t res = vka_fence_last();
     if (res > it->fence && !vka_worker_on()) { static _Atomic uint64_t n; uint64_t k = atomic_fetch_add(&n, 1) + 1;
         if (k <= 3 || !(k & (k - 1))) VLOG("present ticket %llu came while fence %llu was still being recorded (%llu queued): the present waits for %llu (%llu such presents)",
@@ -1232,7 +1233,7 @@ void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int cr
     pthread_cond_broadcast(&g_pcv);
     pthread_mutex_unlock(&g_pmu);
 }
-uint64_t vka_present_inline(const tex_t *t, double period_s, const int crop[4]) { uint64_t tk = vka_present_reserve(); vka_present_fill(tk, t, period_s, crop); return tk; }
+uint64_t vka_present_inline(const tex_t *t, double period_s, const int crop[4]) { uint64_t tk = vka_present_reserve(); vka_present_fill(tk, t, period_s, crop, VKA_ENV("DM_VK_PRESENT_BY_STORAGE", 1) ? vka_tex_acquire_tex(t) : NULL); return tk; }   // PEANUTS(upstream-candidate): the pin
 void mtl_present_wait(uint64_t tk) { pthread_mutex_lock(&g_pmu); while (g_pq_done < tk) pthread_cond_wait(&g_pcv, &g_pmu); pthread_mutex_unlock(&g_pmu); }
 void mtl_present_flush(void) { pthread_mutex_lock(&g_pmu); uint64_t h = g_pq_in; pthread_mutex_unlock(&g_pmu); mtl_present_wait(h); }
 // The acquire sync of a window image (hle_nvn.c WindowAcquireTexture): the fence of the commits that drew it when it was last presented, not every commit so far. By the time
@@ -1258,11 +1259,12 @@ int mtl_link_wait_tick(int vsyncs, uint64_t timeout_ns) { (void)vsyncs; (void)ti
 int mtl_link_wait_ticks(int ticks, uint64_t timeout_ns) { (void)ticks; (void)timeout_ns; return 0; }
 // PEANUTS begin: the panel's measured refresh for the host's pacing clocks, and the statistics line (vka_panel.h)
 // A pacing period in whole refreshes of the panel (DM_VK_PACE_PANEL, live, default 1): the acquire pacer's slot period (hle_nvn.c), the frame limiter's (hle_fpslock.c)
-// and the vi vsync event's (hle_sdk16.c). The period as given when the switch is off, nothing is measured yet, or it is no whole number of refreshes within 2 %.
-// Any thread
+// and the vi vsync event's (hle_sdk16.c). The period as given when the switch is off, nothing is measured yet, it is no whole number of refreshes within 2 %,
+// or local play is on (vkpanel_tick). Any thread
+struct coop_node *dm_coop_node_made(void) __attribute__((weak));   // dm/host/hle_coop.c: absent in a build without the co-op module
+static int local_play(void) { return &dm_coop_node_made && dm_coop_node_made(); }
 uint64_t vka_panel_tick(uint64_t period_ns) {
-    uint64_t p = atomic_load_explicit(&g_panel_ns, memory_order_relaxed);
-    return p && VKA_ENV("DM_VK_PACE_PANEL", 1) ? vkpanel_fit(period_ns, p) : period_ns;
+    return vkpanel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), VKA_ENV("DM_VK_PACE_PANEL", 1), local_play());
 }
 // One line per statistics window of the game's thread (hle_nvn.c tsummary, after its on-screen line): the panel's period, what the acquire pacer ticks on, and how
 // many refreshes each game frame stayed on screen. iv_ms: the window's on-screen intervals (-1 discarded, 0 no reading); nominal_ns / tick_ns: the pacer's period on
@@ -1278,7 +1280,7 @@ void vka_panel_line(unsigned long long frame, const double *iv_ms, unsigned n, u
         double k = floor(iv_ms[i] / ref + 0.5); h[k < 2 ? 1 : k > 3 ? 4 : (int)k]++;
     }
     const char *src = !nominal_ns ? "no pacing" : !VKA_ENV("DM_VK_PACE_PANEL", 1) ? "fallback: DM_VK_PACE_PANEL=0" : !p ? "fallback: no measured refresh"
-                    : vkpanel_fit(nominal_ns, p) == nominal_ns && tick_ns == nominal_ns && nominal_ns % p ? "fallback: no whole number of refreshes" : "panel";
+                    : local_play() ? "fallback: local play" : vkpanel_fit(nominal_ns, p) == nominal_ns && tick_ns == nominal_ns && nominal_ns % p ? "fallback: no whole number of refreshes" : "panel";
     int rs = &nxhost_peanuts_rt_state ? nxhost_peanuts_rt_state() : -1; char comp[64];
     if (rs == 1) snprintf(comp, sizeof comp, "loaded, its page asked for %u times", &peanuts_frame_polls ? peanuts_frame_polls() : 0);
     else snprintf(comp, sizeof comp, "%s", rs < 0 ? "not in this build" : rs == 0 ? "pending" : rs == 2 ? "none" : "refused");

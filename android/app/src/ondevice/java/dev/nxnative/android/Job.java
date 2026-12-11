@@ -98,6 +98,16 @@ final class Job {
      *  PackService's "rewrite" case appends this (split on "\n") to its own argv when non-empty. */
     synchronized String modArgs() { return o.optString("mod_args", ""); }
 
+    /** PEANUTS: program n &gt; 0 of a .nup's multi-program application (NUP.md, Programs: pack_android.py --program n), 0 for the game's own build */
+    synchronized int program() { return o.optInt("program", 0); }
+
+    /** PEANUTS: a new job for program n of a .nup (DumpCheck.checkProgram), its pack the app's packs/&lt;program ID&gt; (Edition.program finds it there) */
+    static Job createProgram(DumpCheck.Result r, int n, File appPack) throws JSONException {
+        Job j = create(r, appPack);
+        j.o.put("program", n);
+        return j;
+    }
+
     synchronized void modArgs(String joinedArgv) throws JSONException { o.put("mod_args", joinedArgv); }
 
     /** Skips split/shaders for this job (marks both done) and points its shader cache at the normal pack's own library, the same shape as adopt()'s
@@ -263,6 +273,7 @@ final class Job {
         state("failed", null, f.text);
         try {
             o.put("error_detail", f.detail).put("fix", f.fix);
+            if (!f.id.isEmpty()) o.put("error_id", f.id); else o.remove("error_id");   // the error's stable id (PrepareText.ID_*): summary.txt and reports start with it
             // PEANUTS begin: the cause of a failure the player can mend (PrepareText.Failure.cause), for the build (dev.peanuts.build.Prepare stops and asks
             // where it would press Try anyway by itself). The counts of shaders that come with add-on content stay through the next state: when the player
             // then chooses Try anyway, the finished pack's note says how many it lacks (dev.peanuts.build.PackNote); a failure of another cause forgets them
@@ -514,7 +525,7 @@ final class Job {
         boolean[] done = new boolean[n], present = new boolean[n];
         for (int i = 0; i < n; i++) { done[i] = "done".equals(stepState(STEPS[i])); present[i] = true; }
         present[REWRITE] = Outputs.codeComplete(pack(), codeModules());
-        present[SHADERS] = Outputs.libraryComplete(shaderCache(), BuildConfig.NX_DMSH_VK_CHAIN);
+        present[SHADERS] = Pack.guestVulkan(titleId()) || Outputs.libraryComplete(shaderCache(), BuildConfig.NX_DMSH_VK_CHAIN);   // a guest Vulkan game has no library (PackService.step)
         boolean[] r = Outputs.redo(done, present, USES);
         java.util.List<String> out = new java.util.ArrayList<>();
         try {
@@ -565,7 +576,7 @@ final class Job {
 
     /** The shaders translated so far and their total (the game's profile's shader map, Profile.shaderTotal, until the tool says its own) */
     synchronized long shadersDone() { return "done".equals(stepState(STEPS[SHADERS])) ? shadersTotal() : stepDone(SHADERS); }
-    // the tool's total once it reported one: the shaders it translates (a delta update keeps the others, android/SHADERS.md#delta-updates), else the profile's count
+    // the tool's total once it reported one: the shaders it translates (a delta update keeps the others, peanuts-docs/development/android/SHADERS.md#delta-updates), else the profile's count
     synchronized long shadersTotal() { long t = stepTotal(SHADERS); Profile p = Profile.of(titleId()); return t > 1 || !step(STEPS[SHADERS]).optString("stage").isEmpty() ? t : p != null ? p.shaderTotal : 0; }
 
     /**

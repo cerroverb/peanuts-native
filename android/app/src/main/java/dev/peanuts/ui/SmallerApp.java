@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.widget.LinearLayout;
 
 import java.io.File;
 import java.util.Collection;
@@ -17,7 +16,7 @@ import dev.peanuts.build.Kits;
 import dev.peanuts.build.KitsAhead;
 
 /**
- * The first start after an update from an app that carried every game's tables to one that downloads them (peanuts/docs/BUILD-KITS.md, From a bundled app): games
+ * The first start after an update from an app that carried every game's tables to one that downloads them (peanuts-docs/development/BUILD-KITS.md, From a bundled app): games
  * that are built play as before, and a new build needs its build kit. Asked once, only when such games are there and the player has not answered yet; nothing is
  * downloaded before the yes, and without one each build asks (the build card).
  */
@@ -27,6 +26,9 @@ final class SmallerApp {
     /** Closed without an answer, it asks once more at the next start, then no more */
     static final int TIMES = 2;
     private static boolean asked;
+
+    /** Whether this start asks (its sizes are counted off the main thread first): the menu layout question waits for the next start (LayoutChoice.offer) */
+    static boolean asking() { return asked; }
 
     /** Whether to ask: built games that kept no build kit's files, downloads not allowed, not answered and not asked too often */
     static boolean due(boolean remote, boolean allowed, boolean answered, int times, Collection<File> packs) {
@@ -58,17 +60,16 @@ final class SmallerApp {
     }
 
     private static void ask(Activity a, int built, long bytes) {
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(box, PUi.body(a, (built == 1 ? "Your built game plays" : "Your " + built + " built games play") + " as before, also without internet."), 0);
-        PUi.add(box, PUi.body(a, "The app is smaller now: it no longer carries the shader lists of all games. A new build needs the game's build kit, a small file from Peanuts Native's "
-                + "releases on GitHub."), 10);
-        PUi.add(box, PUi.small(a, "Downloads run on Wi-Fi only. You can change it in Settings › App › Build kits."), 10);
+        Sheet.Body box = new Sheet.Body(a);
+        box.text((built == 1 ? "Your built game plays" : "Your " + built + " built games play") + " as before, also without internet.");
+        box.text("The app is smaller now: it no longer carries the shader lists of all games. A new build needs the game's build kit, a small file from Peanuts Native's "
+                + "releases on GitHub.");
+        box.note("Downloads run on Wi-Fi only. You can change it in Settings › App › Build kits.");
         AlertDialog.Builder b = PUi.sheet(a, "Your games stay as they are", box)
                 .setPositiveButton("Download for my games, " + BuildLogBundle.size(bytes), (d, w) -> {
                     prefs(a).edit().putBoolean("answered", true).apply();
                     PeanutsPrefs.kitsAhead(a, "mine");
-                    if (Kits.allow(a, true)) { KitsAhead.schedule(a); KitsAhead.now(a); }
+                    if (Kits.allow(a, true)) { KitsAhead.schedule(a); KitsAhead.now(a); KitsUi.download(a, null); }   // the download in its dialog, not unseen (KitsUi.progress)
                 })
                 .setNegativeButton("Ask me when I build", (d, w) -> prefs(a).edit().putBoolean("answered", true).apply());
         b.show();

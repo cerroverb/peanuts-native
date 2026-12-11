@@ -65,6 +65,21 @@ int main(void) {
     R(H); CHECK(!strcmp(room, "v=1\nrole=host\nphase=none\nport=0\nmax=0\ncount=0\nself=-1\n"), "a host before the game hosts");
     R(S); CHECK(has("role=station") && has("phase=none") && has("self=-1"), "a station before it joins");
 
+    // the rooms the app found (local_hosts, coop_disc_set): a name, a LAN address and a port per line; each set replaces the last
+    char app_hosts[256];
+    snprintf(app_hosts, sizeof app_hosts, "Peanuts-a\t%d.%d.%d.%d\t47600\nPeanuts-b\t%d.%d.%d.%d\t47601\n\t%d.%d.%d.%d\t1\nPeanuts-c\t%d.%d.%d.%d\t47600\n"
+             "Peanuts-d\t%d.%d.%d.%d\t0\nPeanuts-e\t%d.%d.%d.%d\t47600x\nPeanuts-f\t1.2.3\t47600", 192, 168, 1, 20, 10, 0, 0, 7, 10, 0, 0, 8, 8, 8, 8, 8,
+             10, 0, 0, 9, 10, 0, 0, 9);
+    CHECK(local_hosts(NULL, app_hosts) == -1 && nxhost_peanuts_local_hosts(app_hosts) == -1, "no co-op node: no hosts");
+    CHECK(local_hosts(S, app_hosts) == 2, "two hosts kept: no name, a public address, port 0, a port with letters and a short address left out");
+    CHECK(S->disc.e[0].used && !strcmp(S->disc.e[0].name, "Peanuts-a") && S->disc.e[0].ip == 0xC0A80114u && S->disc.e[0].port == 47600 &&
+          S->disc.e[0].naddrs == 1 && S->disc.e[0].addrs[0] == 0xC0A80114u && !S->disc.e[0].has_txt, "the first host as DNS-SD would have app_hosts it, without a TXT");
+    CHECK(S->disc.e[1].used && S->disc.e[1].ip == 0x0A000007u && S->disc.e[1].port == 47601 && !S->disc.e[2].used, "the second, and nothing after it");
+    char one_host[64];
+    snprintf(one_host, sizeof one_host, "Peanuts-b\t%d.%d.%d.%d\t47601", 10, 0, 0, 7);
+    CHECK(local_hosts(S, one_host) == 1 && !strcmp(S->disc.e[0].name, "Peanuts-b") && !S->disc.e[1].used, "a new set replaces the last");
+    CHECK(local_hosts(S, "") == 0 && !S->disc.e[0].used, "an empty set forgets them");
+
     uint8_t netcfg[0x20] = {0}, sec[0x44] = {0}, uh[0x30] = {0}, us[0x30] = {0};
     netcfg[0x10] = 1; netcfg[0x12] = 8; netcfg[0x14] = 1;          // channel, NodeCountMax 8, LocalCommunicationVersion 1
     sec[0] = 1; sec[2] = 9; memcpy(sec + 4, "local-key", 9);         // security mode, passphrase size and passphrase
@@ -160,6 +175,24 @@ int main(void) {
     rr = -COOP_EAGAIN;
     for (int i = 0; i < 50 && rr == -COOP_EAGAIN; i++) rr = (long)coop_vnet_recvfrom(S, ss, buf, 2, 0x10, NULL, NULL);   // MSG_TRUNC, a 2-byte buffer
     CHECK(rr == 6 && !memcmp(buf, "lo", 2), "MSG_TRUNC: the full length, the copy cut to the buffer");
+    // A datagram too big for one unfragmented UDP packet (Mario Kart 8 Deluxe sends up to 1,460 bytes) rides the control link, both ways; small ones stay on UDP
+    for (int i = 0; i < 50 && !S->udp_ok; i++) usleep(100000);
+    CHECK(S->udp_ok, "the station's UDP path is up");
+    static uint8_t big[1460], got_big[1600];
+    for (size_t i = 0; i < sizeof big; i++) big[i] = (uint8_t)(i * 7 + 3);
+    uint64_t s_udp = S->st_udp_tx, s_tcp = S->st_tcp_tx, h_udp = H->st_udp_tx, h_tcp = H->st_tcp_tx;
+    uint8_t to_h[16] = {16, 2, 0x13, 0x88}; to_h[4] = (uint8_t)(iph >> 24); to_h[5] = (uint8_t)(iph >> 16); to_h[6] = (uint8_t)(iph >> 8); to_h[7] = (uint8_t)iph;
+    CHECK(coop_vnet_sendto(S, ss, big, sizeof big, 0, to_h, 16) == (int64_t)sizeof big, "the station sends 1460 bytes");
+    rr = -COOP_EAGAIN;
+    for (int i = 0; i < 50 && rr == -COOP_EAGAIN; i++) { rr = (long)coop_vnet_recvfrom(H, hs, got_big, sizeof got_big, 0, NULL, NULL); if (rr == -COOP_EAGAIN) usleep(100000); }
+    CHECK(rr == (long)sizeof big && !memcmp(got_big, big, sizeof big), "the host gets all 1460 bytes");
+    CHECK(coop_vnet_sendto(H, hs, big, sizeof big, 0, to_s, 16) == (int64_t)sizeof big, "the host sends 1460 bytes");
+    rr = -COOP_EAGAIN;
+    for (int i = 0; i < 50 && rr == -COOP_EAGAIN; i++) { rr = (long)coop_vnet_recvfrom(S, ss, got_big, sizeof got_big, 0, NULL, NULL); if (rr == -COOP_EAGAIN) usleep(100000); }
+    CHECK(rr == (long)sizeof big && !memcmp(got_big, big, sizeof big), "the station gets all 1460 bytes");
+    CHECK(S->st_tcp_tx == s_tcp + 1 && S->st_udp_tx == s_udp && H->st_tcp_tx == h_tcp + 1 && H->st_udp_tx == h_udp, "both went over the control link, not UDP");
+    CHECK(coop_vnet_sendto(S, ss, big, 1172, 0, to_h, 16) == 1172 && S->st_udp_tx == s_udp + 1, "1172 bytes (1200 with the header) still go over UDP");
+    for (int i = 0; i < 50 && coop_vnet_recvfrom(H, hs, got_big, sizeof got_big, 0, NULL, NULL) == -COOP_EAGAIN; i++) usleep(100000);
     uint8_t unspec[16] = {16, 0};
     CHECK(coop_vnet_connect(S, ss, unspec, 16) == 0 && coop_vnet_sendto(S, ss, "x", 1, 0, NULL, 0) == -39, "AF_UNSPEC: no destination any more");
     coop_vnet_close(H, hs); coop_vnet_close(H, hs2); coop_vnet_close(S, ss);
@@ -171,6 +204,25 @@ int main(void) {
 
     coop_ldn_finalize(S); coop_ldn_finalize(H);
     coop_destroy(S); coop_destroy(H);
+
+    // an auto node (a ready start): "looking=1" from the game's first OpenStation, between its scans too, until it hosts or finalizes
+    coop_cfg a;
+    assert(coop_cfg_parse(&a, "auto:47698", "55555555555555556666666666666666", err, sizeof err) > 0);
+    a.discovery = 0; a.hooks.log = quiet;
+    coop_node *A = coop_create(&a);
+    assert(A && coop_ldn_initialize(A) == 0);
+    R(A); CHECK(!strstr(room, "looking="), "initialized: not looking yet");
+    assert(coop_ldn_open_station(A) == 0);
+    R(A); CHECK(has("looking=1") && has("role=station"), "the station looks");
+    assert(coop_ldn_close_station(A) == 0);
+    R(A); CHECK(has("looking=1") && has("role=host"), "after CloseStation (between scans) it still looks");
+    assert(coop_ldn_open_ap(A) == 0);
+    R(A); CHECK(!strstr(room, "looking="), "OpenAccessPoint: it hosts, it does not look");
+    assert(coop_ldn_close_ap(A) == 0 && coop_ldn_open_station(A) == 0);
+    R(A); CHECK(has("looking=1"), "looking again");
+    coop_ldn_finalize(A);
+    R(A); CHECK(!strstr(room, "looking="), "finalized: not looking");
+    coop_destroy(A);
     printf("Peanuts Local room: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }
