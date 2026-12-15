@@ -30,7 +30,8 @@ code in it, and Banana Native's AppImage launcher under Peanuts' names. One AppI
   without a package, and a system that leases nothing (one screen, a desktop session), keep one window. `PEANUTS_DRM_LEASE=0` in the settings turns it
   off, `PEANUTS_DRM_LEASE=<connector>` picks a panel (`DSI-1`), `PEANUTS_DRM_LEASE_TOUCH=<evdev device name>` its touchscreen (`bottom_touchscreen`).
 
-Not on Linux: the companion on a second display the compositor shows as a window (a desktop session), shaders built while playing, code-mod builds, and
+Not on Linux: online play (`dm/peanuts/net` is not built), the companion on a second display the compositor shows as a window (a desktop session), shaders
+built while playing, code-mod builds, and
 OpenGL drawn through EGL (Android forwards it to the phone's GL, `vka_gl.c`: NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS' UI).
 
 ## Build

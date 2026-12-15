@@ -52,6 +52,9 @@ set_source_files_properties(${PN}/peanuts_frametime.c PROPERTIES COMPILE_OPTIONS
 set(NSP_C ${PN}/peanuts_nsp.c ${PN}/import/nx_nca.c ${PN}/import/nx_crypto.c ${PN}/import/nx_lz4.c)
 set_source_files_properties(${NSP_C} PROPERTIES COMPILE_OPTIONS -O2)
 list(APPEND PN_C ${NSP_C})
+# Online play (dm/peanuts/net with Mbed TLS) is not built on Linux: loader.c's one call into it gets the answer "not one of ours" from the stand-in the host
+# tests use for a host without it
+list(APPEND PN_C ${HOST}/tests/t_pn_force_none.c)
 set_source_files_properties(${PN_C} PROPERTIES INCLUDE_DIRECTORIES ${PN}/linux/include)
 list(APPEND HOST_C ${PN_C})
 add_subdirectory(${PN}/rt ${CMAKE_CURRENT_BINARY_DIR}/peanuts_rt)
