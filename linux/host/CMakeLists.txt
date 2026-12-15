@@ -52,9 +52,6 @@ set_source_files_properties(${PN}/peanuts_frametime.c PROPERTIES COMPILE_OPTIONS
 set(NSP_C ${PN}/peanuts_nsp.c ${PN}/import/nx_nca.c ${PN}/import/nx_crypto.c ${PN}/import/nx_lz4.c)
 set_source_files_properties(${NSP_C} PROPERTIES COMPILE_OPTIONS -O2)
 list(APPEND PN_C ${NSP_C})
-# Online play (dm/peanuts/net with Mbed TLS) is not built on Linux: loader.c's one call into it gets the answer "not one of ours" from the stand-in the host
-# tests use for a host without it
-list(APPEND PN_C ${HOST}/tests/t_pn_force_none.c)
 set_source_files_properties(${PN_C} PROPERTIES INCLUDE_DIRECTORIES ${PN}/linux/include)
 list(APPEND HOST_C ${PN_C})
 add_subdirectory(${PN}/rt ${CMAKE_CURRENT_BINARY_DIR}/peanuts_rt)
@@ -64,6 +61,7 @@ file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX
 # calls is dm/peanuts/linux/vka_gl_none.c, and hle_nvn.c's weak fallbacks answer the GL interop
 list(FILTER GFX_C EXCLUDE REGEX "/vk_android/vka_gl\\.c$")
 list(APPEND GFX_C ${ROOT}/dm/peanuts/linux/vka_gl_none.c)
+list(APPEND GFX_C ${ROOT}/dm/peanuts/linux/pn_force_none.c)   # PEANUTS(linux): loader.c's online hook, no online play on Linux (dm/peanuts/net is Android's)
 set_source_files_properties(${GFX}/vk_android/vka_tex.c PROPERTIES INCLUDE_DIRECTORIES ${ROOT}/dm/peanuts/linux/include)   # <android/hardware_buffer.h> (its GL interop)
 # PEANUTS end
 option(NX_LSFG "Lossless Scaling frame generation (GPL-3.0-or-later)" ON)
@@ -71,6 +69,27 @@ if(NX_LSFG)
   file(GLOB LSFG_C CONFIGURE_DEPENDS ${GFX}/vk_android/lsfg/*.c)
   list(APPEND GFX_C ${LSFG_C})
 endif()
+# PEANUTS begin(linux): the mod libraries, as android/host/CMakeLists.txt makes them: libpn_mod_<name>.so per dm/mods/<name>, which dm/host/hle_mod.c opens by
+# name for an observation gate nothing else serves (Mario Kart 8 Deluxe's CTGP cups and HUD since 0.2.0: without them the game crashed after a second). The
+# AppImage carries them in usr/bin/lib, the host's RUNPATH, where dlopen finds them
+file(GLOB NX_MOD_DIRS LIST_DIRECTORIES true CONFIGURE_DEPENDS ${ROOT}/dm/mods/*)
+set(NX_MOD_LIBS)
+foreach(d ${NX_MOD_DIRS})
+  if(IS_DIRECTORY ${d})
+    get_filename_component(m ${d} NAME)
+    file(GLOB MOD_C CONFIGURE_DEPENDS ${d}/*.c)
+    add_library(pn_mod_${m} SHARED ${MOD_C})
+    target_include_directories(pn_mod_${m} PRIVATE ${HOST})
+    target_compile_definitions(pn_mod_${m} PRIVATE _GNU_SOURCE)
+    target_compile_options(pn_mod_${m} PRIVATE -O1 -g -Wall -Wno-unused-function -fvisibility=hidden)
+    target_link_options(pn_mod_${m} PRIVATE -Wl,--no-undefined)
+    target_link_libraries(pn_mod_${m} PRIVATE m)
+    list(APPEND NX_MOD_LIBS libpn_mod_${m}.so)
+  endif()
+endforeach()
+string(REPLACE ";" ":" NX_MOD_LIBS_STR "${NX_MOD_LIBS}")
+set_source_files_properties(${HOST}/hle_mod.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${NX_MOD_LIBS_STR}\"")
+# PEANUTS end
 file(GLOB SHIM_C CONFIGURE_DEPENDS ${SHIM}/*.c)
 
 file(GLOB_RECURSE VPX_C CONFIGURE_DEPENDS ${TP}/libvpx/*.c)
