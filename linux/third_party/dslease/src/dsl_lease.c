@@ -71,14 +71,12 @@ static void lease_fd(void *data, struct wp_drm_lease_v1 *wp_drm_lease_v1, int32_
 	lease->leased_fd = leased_fd;
 }
 
-/* Monado _lease_finished */
+/* Monado _lease_finished, without its close of the fd: a panel opened on the fd (dsl_panel_open) may still be waiting
+ * for a flip on it, and a closed fd's number can be given to another file. The fd stays the lease's until
+ * dsl_lease_release, which the caller reaches after dsl_panel_close. */
 static void lease_finished(void *data, struct wp_drm_lease_v1 *wp_drm_lease_v1)
 {
 	struct dsl_lease *lease = data;
-	if (lease->leased_fd >= 0) {
-		close(lease->leased_fd);
-		lease->leased_fd = -1;
-	}
 	lease->finished = true;
 }
 
@@ -331,6 +329,24 @@ struct dsl_lease *dsl_lease_request(const char *display_name, const char *connec
 	}
 	LOG("leased %s (connector %u), fd %d\n", conn->name, conn->id, lease->leased_fd);
 	return lease;
+}
+
+/* dsl_lease_request without the request: Monado's device collection and the connector search only. */
+bool dsl_lease_offered(const char *display_name, const char *connector_name)
+{
+	struct dsl_lease probe = {.leased_fd = -1};
+	probe.display = wl_display_connect(display_name);
+	if (!probe.display)
+		return false;
+	struct lease_device *dev = NULL;
+	bool offered = collect_devices(&probe) == 0 && find_connector(&probe, connector_name, &dev) != NULL;
+	struct lease_device *next_dev;
+	for (dev = probe.devices; dev; dev = next_dev) {
+		next_dev = dev->next;
+		lease_device_destroy(dev);
+	}
+	wl_display_disconnect(probe.display);
+	return offered;
 }
 
 int dsl_lease_fd(const struct dsl_lease *lease)
