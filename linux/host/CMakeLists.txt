@@ -91,6 +91,16 @@ string(REPLACE ";" ":" NX_MOD_LIBS_STR "${NX_MOD_LIBS}")
 set_source_files_properties(${HOST}/hle_mod.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${NX_MOD_LIBS_STR}\"")
 # PEANUTS end
 file(GLOB SHIM_C CONFIGURE_DEPENDS ${SHIM}/*.c)
+# H.264 and AAC (linux/shim/shim_media.c): FFmpeg's headers when the build system has them. The libraries are opened at run time with the same major versions,
+# so the host starts without FFmpeg too (no H.264 or AAC then). Without the headers the shim has no decoder, as before
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(AVCODEC libavcodec libavutil)
+if(AVCODEC_FOUND)
+  set_source_files_properties(${SHIM}/shim_media.c PROPERTIES COMPILE_DEFINITIONS NX_AVCODEC INCLUDE_DIRECTORIES "${AVCODEC_INCLUDE_DIRS}")
+  message(STATUS "H.264 / AAC: libavcodec ${AVCODEC_libavcodec_VERSION} headers (opened at run time)")
+else()
+  message(STATUS "H.264 / AAC: no FFmpeg headers, built without them")
+endif()
 
 file(GLOB_RECURSE VPX_C CONFIGURE_DEPENDS ${TP}/libvpx/*.c)
 add_library(vpx STATIC ${VPX_C})
