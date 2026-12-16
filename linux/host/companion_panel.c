@@ -76,7 +76,7 @@ int companion_panel_run(int max_polls) {
     const char *want = getenv("PEANUTS_DRM_LEASE");
     if (!drmlease_open(want && *want ? want : "auto", &g_up_w, &g_up_h)) return 0;
     g_rotation = drmlease_rotation();
-    uint32_t *pic = malloc((size_t)g_up_w * g_up_h * 4);
+    uint32_t *pic = calloc((size_t)g_up_w * g_up_h, 4);   // black (XRGB 0) until the page's first frame: a leased panel without a picture shows white on the Thor
     if (!pic) { drmlease_close(); return 0; }
     nxhost_peanuts_panel(g_up_w, g_up_h);
     nxhost_peanuts_present(1);
@@ -85,7 +85,7 @@ int companion_panel_run(int max_polls) {
     LOG("the page is on the leased panel, %dx%d upright\n", g_up_w, g_up_h);
     uint8_t *page = NULL; int pw = 0, ph = 0, shown = 0;
     for (int polls = 0; drmlease_alive() && (max_polls <= 0 || polls < max_polls); polls++) {
-        int w = 0, h = 0, changed = 0;
+        int w = 0, h = 0, changed = polls == 0;   // the first poll puts the black picture up at once, before any page frame
         nxhost_peanuts_frame_size(&w, &h);
         if (w > 0 && h > 0 && (w != pw || h != ph)) {
             uint8_t *p = realloc(page, (size_t)w * h * 4);
