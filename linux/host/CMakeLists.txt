@@ -131,6 +131,15 @@ endif()
 # (linux/third_party/dslease, MIT), which links libdrm and libwayland-client
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LEASE_DEPS REQUIRED libdrm wayland-client)
+# H.264 and AAC (linux/shim/shim_media.c): FFmpeg's headers when the build system has them; the libraries are opened at run time with the same major versions,
+# so the host starts without FFmpeg too (no H.264 or AAC then). Without the headers the shim has no decoder, as before
+pkg_check_modules(AVCODEC libavcodec libavutil)
+if(AVCODEC_FOUND)
+  set_source_files_properties(${SHIM}/shim_media.c PROPERTIES COMPILE_DEFINITIONS NX_AVCODEC INCLUDE_DIRECTORIES "${AVCODEC_INCLUDE_DIRS}")
+  message(STATUS "H.264 / AAC: libavcodec ${AVCODEC_libavcodec_VERSION} headers (opened at run time)")
+else()
+  message(STATUS "H.264 / AAC: no FFmpeg headers, built without them")
+endif()
 set(DSLEASE ${ROOT}/linux/third_party/dslease)
 file(GLOB DSLEASE_C CONFIGURE_DEPENDS ${DSLEASE}/src/*.c)
 set(LEASE_C ${CMAKE_CURRENT_SOURCE_DIR}/companion_panel.c ${CMAKE_CURRENT_SOURCE_DIR}/drmlease.c ${CMAKE_CURRENT_SOURCE_DIR}/lease_touch.c ${DSLEASE_C} ${DSLEASE}/protocol/drm-lease-v1-protocol.c)
